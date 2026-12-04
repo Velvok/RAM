@@ -24,7 +24,9 @@ describe('parsePlantaOp', () => {
   it('rechaza datos incompletos o cantidades raras', () => {
     expect(parsePlantaOp({ ...base, kind: 'cut', payload: { cutOrderId: id(3), quantity: 2 } }, NOW).ok).toBe(false)
     expect(parsePlantaOp({ ...base, kind: 'prepare', payload: { itemId: id(3), quantity: 0 } }, NOW).ok).toBe(false)
-    expect(parsePlantaOp({ ...base, kind: 'prepare', payload: { itemId: id(3), quantity: 1.5 } }, NOW).ok).toBe(false)
+    expect(parsePlantaOp({ ...base, kind: 'prepare', payload: { itemId: id(3), quantity: 0.0001 } }, NOW).ok).toBe(false)
+    // Lo que se vende por kilo se prepara con decimales
+    expect(parsePlantaOp({ ...base, kind: 'prepare', payload: { itemId: id(3), quantity: 0.3 } }, NOW).ok).toBe(true)
     expect(parsePlantaOp({ ...base, kind: 'borrar_todo', payload: {} }, NOW).ok).toBe(false)
   })
 

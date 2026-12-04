@@ -238,7 +238,7 @@ export async function approveOrderOnHold(orderId: string) {
   // Crear órdenes de corte para CHAPAS y preparation_items para ARTÍCULOS NORMALES (SIN asignar stock)
   for (const line of order.order_lines) {
     // Cantidad de unidades que pide el cliente
-    const units = line.units || Math.ceil(line.quantity) || 1
+    const units = lineUnits(line) || 1
 
     await createLineFulfillmentWhereStock(supabase, orderId, line, units, user?.id, errors)
 
@@ -601,7 +601,7 @@ export async function approveOrder(orderId: string) {
   for (const line of order.order_lines || []) {
     // line.quantity es el total en metros para chapas (units * length_meters), no la
     // cantidad de piezas: hay que usar line.units igual que al crear la orden de corte.
-    const units = line.units || Math.ceil(Number(line.quantity)) || 0
+    const units = lineUnits(line)
     await checkLineStock(supabase, line, units, errors)
   }
 
@@ -615,7 +615,7 @@ export async function approveOrder(orderId: string) {
   // NUEVO: Crear órdenes de corte para CHAPAS y preparation_items para ARTÍCULOS NORMALES
   for (const line of order.order_lines) {
     // Cantidad de unidades que pide el cliente
-    const units = line.units || Math.ceil(line.quantity) || 1
+    const units = lineUnits(line) || 1
 
     await createLineFulfillment(supabase, orderId, line, units, user?.id, errors)
 

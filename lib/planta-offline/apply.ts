@@ -31,7 +31,7 @@ export function applyPendingToOrder<T extends { id: string; cut_orders?: any[] |
         const p = op.payload as PlantaOp<'prepare'>['payload']
         const it = copy.preparation_items.find((x: any) => x.id === p.itemId)
         if (!it) break
-        const done = Math.min(n(it.quantity_requested), n(it.quantity_prepared) + p.quantity)
+        const done = Math.min(n(it.quantity_requested), Math.round((n(it.quantity_prepared) + p.quantity) * 1000) / 1000)
         it.quantity_prepared = done
         it.status = done >= n(it.quantity_requested) ? 'completada' : 'en_proceso'
         it._pending = true

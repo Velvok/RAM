@@ -2,6 +2,7 @@
 
 import { requireAdmin } from '@/lib/auth/guards'
 import { createAdminClient } from '@/lib/supabase/server'
+import { lineUnits } from '@/lib/quantity'
 
 // Historial anual sobre product_movements: matriz producto × mes, comparación
 // con años anteriores, previsión por estacionalidad y cobertura de stock.
@@ -191,7 +192,7 @@ export async function getHistorial(input: Partial<HistorialFilters> = {}): Promi
     : { data: [] as any[] }
   const openDemand = new Map<string, number>()
   for (const l of openLines || []) {
-    const u = (l.units || Math.ceil(Number(l.quantity)) || 0) + (l.quantity_pending_approval || 0)
+    const u = lineUnits(l) + Number(l.quantity_pending_approval || 0)
     openDemand.set(l.product_id, (openDemand.get(l.product_id) || 0) + u)
   }
 

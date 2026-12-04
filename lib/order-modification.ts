@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { moveCutReservation, type CutForReservation } from '@/lib/cut-reservations'
 import { cleanEvoDescription } from './line-description'
+import { lineUnits, round3 } from './quantity'
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>
 
@@ -27,10 +28,9 @@ interface FulfillmentItem {
   cut?: CutForReservation
 }
 
-// Unidades aprobadas de una línea (mismo criterio que approveOrder)
-export function lineUnits(line: { units: number | null; quantity: number }): number {
-  return line.units || Math.ceil(Number(line.quantity)) || 0
-}
+// Unidades aprobadas de una línea (mismo criterio que approveOrder), sin redondear
+// lo que se vende por kilo. Vive en lib/quantity para usarlo también en cliente.
+export { lineUnits }
 
 // Campos a actualizar en la línea para que lineUnits() pase a valer `units`
 export function lineUnitsUpdate(line: { units: number | null; quantity: number }, units: number) {
@@ -82,7 +82,7 @@ async function reduceFulfillmentItem(
   amount: number,
   evoOrderId: string
 ) {
-  const newRequested = item.requested - amount
+  const newRequested = round3(item.requested - amount)
   const newDone = Math.min(item.done, newRequested)
   const note = `Reserva liberada por modificación del pedido ${evoOrderId} desde EVO`
   if (item.cut) {
@@ -138,7 +138,7 @@ export async function applyOrderModification(
     if (!product) continue
     const prev = targets.get(product.id)
     targets.set(product.id, {
-      quantity: (prev?.quantity || 0) + Number(item.cantidad),
+      quantity: round3((prev?.quantity || 0) + Number(item.cantidad)),
       evoItemNumber: prev?.evoItemNumber ?? (item.nro_item != null ? String(item.nro_item) : null),
       description: prev?.description ?? cleanEvoDescription(item.descripcion)
     })
@@ -220,7 +220,7 @@ export async function applyOrderModification(
         if (error) console.warn('⚠️ No se pudo actualizar la descripción de EVO:', error.message)
       }
     }
-    const approved = productLines.reduce((sum, l) => sum + lineUnits(l), 0)
+    const approved = round3(productLines.reduce((sum, l) => sum + lineUnits(l), 0))
 
     // EVO retira una línea que solo tenía unidades pendientes de aprobar: se elimina
     if (target === 0 && approved === 0) {
@@ -234,7 +234,7 @@ export async function applyOrderModification(
 
     if (target >= approved) {
       // Aumento (o sin cambios): el delta queda pendiente de aprobar en la primera línea
-      const pending = target - approved
+      const pending = round3(target - approved)
       if (pending > 0) pendingApproval = true
 
       if (productLines.length === 0) {
@@ -267,12 +267,12 @@ export async function applyOrderModification(
 
     // Reducción: quitar de las líneas más recientes primero. Se aplica siempre lo
     // que pide EVO, también sobre lo ya cortado / preparado (ver reduceFulfillmentItem)
-    let toReduce = approved - target
+    let toReduce = round3(approved - target)
     for (const line of [...productLines].reverse()) {
       const fulfillment = fulfillmentByLine.get(line.id) || []
       const units = lineUnits(line)
       const lineReduction = Math.min(toReduce, units)
-      toReduce -= lineReduction
+      toReduce = round3(toReduce - lineReduction)
 
       let remaining = lineReduction
       for (const item of [...fulfillment].reverse()) {
@@ -280,12 +280,12 @@ export async function applyOrderModification(
         const amount = Math.min(remaining, item.requested)
         if (amount === 0) continue
         await reduceFulfillmentItem(supabase, item, amount, order.evo_order_id)
-        item.requested -= amount
+        item.requested = round3(item.requested - amount)
         item.done = Math.min(item.done, item.requested)
-        remaining -= amount
+        remaining = round3(remaining - amount)
       }
 
-      const newUnits = units - lineReduction
+      const newUnits = round3(units - lineReduction)
       const hasFulfillment = fulfillment.some(f => f.requested > 0)
       if (newUnits === 0 && !hasFulfillment) {
         const { error } = await supabase.from('order_lines').delete().eq('id', line.id)

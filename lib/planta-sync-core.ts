@@ -37,6 +37,8 @@ export type PlantaOpResult =
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 const isPosInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 100000
+// Preparar admite decimales (lo que se vende por kilo: 0,3), con 3 como máximo
+const isPosQty = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v < 100000 && Math.round(v * 1000) / 1000 === v
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1000
 
 /** Valida y normaliza una operación recibida. Devuelve el motivo si no vale. */
@@ -60,7 +62,7 @@ export function parsePlantaOp(raw: unknown, now = Date.now()): { ok: true; op: P
       payload = { cutOrderId: p.cutOrderId, selectedMaterialId: p.selectedMaterialId, materialLength: p.materialLength, quantity: p.quantity }
       break
     case 'prepare':
-      if (!isUuid(p.itemId) || !isPosInt(p.quantity)) return { ok: false, reason: 'Preparación con datos incompletos', opId }
+      if (!isUuid(p.itemId) || !isPosQty(p.quantity)) return { ok: false, reason: 'Preparación con datos incompletos', opId }
       payload = { itemId: p.itemId, quantity: p.quantity }
       break
     case 'confirm_pickup':

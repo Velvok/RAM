@@ -6,6 +6,7 @@ import { revalidateOrders, revalidateStock } from '@/lib/revalidate'
 import { notifyChapaPreparada } from '@/lib/ram-outbound'
 import { offlineNote } from '@/lib/planta-offline-time'
 import { UserError } from '@/lib/user-error'
+import { round3 } from '@/lib/quantity'
 
 /**
  * Crear preparation_item para un artículo que no requiere corte
@@ -130,8 +131,9 @@ export async function prepareItem(
   // El operario se pasa desde el cliente, no lo obtenemos aquí
 
   // 3. Validar cantidad
-  const newTotal = item.quantity_prepared + quantityPrepared
-  if (newTotal > item.quantity_requested) {
+  // Cantidades con decimales para lo que se vende por kilo (0,3): sin errores de coma flotante
+  const newTotal = round3(Number(item.quantity_prepared) + quantityPrepared)
+  if (newTotal > Number(item.quantity_requested)) {
     throw new UserError(
       `Cantidad excede lo solicitado. Preparadas: ${item.quantity_prepared}, Intentando añadir: ${quantityPrepared}, Total solicitado: ${item.quantity_requested}`
     )
@@ -181,7 +183,7 @@ export async function prepareItem(
   }
 
   // 6. Actualizar preparation_item (si llegamos aquí, el evento se encoló correctamente)
-  const isCompleted = newTotal === item.quantity_requested
+  const isCompleted = newTotal >= Number(item.quantity_requested)
   const { error: updateError } = await supabase
     .from('preparation_items')
     .update({
