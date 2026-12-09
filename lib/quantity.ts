@@ -42,6 +42,12 @@ export function evoItemQuantity(
   return { quantity: round3(kilos), unitWeight: Math.round((kilos / units) * 1e6) / 1e6 }
 }
 
+/** Cantidad para enseñar con su medida: «160 kg» si la línea va por peso; si no, «10». */
+export function formatLineQty(quantity: number | string | null | undefined, unitWeight?: number | string | null): string {
+  const text = formatQty(Number(quantity) || 0)
+  return Number(unitWeight) > 0 ? `${text} kg` : text
+}
+
 /** Unidades físicas de una cantidad guardada en kilos. Sin peso por unidad, la misma cantidad. */
 export function physicalUnits(quantity: number | string | null | undefined, unitWeight?: number | string | null): number {
   const q = Number(quantity) || 0

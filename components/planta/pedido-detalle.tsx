@@ -17,7 +17,7 @@ import { userMessage } from '@/lib/user-error'
 import { cutOutcome, describeLeftovers, sheetsFor } from '@/lib/sheet-plan'
 import { SheetMini, SheetPlan } from '@/components/sheet-bar'
 import { descriptionsByProduct } from '@/lib/line-description'
-import { formatQty, hasDecimals, kilosForUnits, physicalUnits, round3 } from '@/lib/quantity'
+import { formatLineQty, formatQty, hasDecimals, kilosForUnits, physicalUnits, round3 } from '@/lib/quantity'
 
 const STATE_RANK: Record<CutCardState, number> = { confirmar_recogida: 0, cortando: 1, por_empezar: 2, sin_chapa: 3, terminada: 4 }
 
@@ -201,13 +201,14 @@ export function PedidoDetalle({ pedidoId, onBack }: { pedidoId: string; onBack: 
     const units = hasDecimals(remainingUnits) ? remainingUnits : Math.min(qty[item.id] ?? remainingUnits, remainingUnits)
     const quantity = kilosForUnits(units, weight, remaining)
     if (quantity <= 0) return
-    const totalUnits = physicalUnits(n(item.quantity_requested), weight)
-    const doneUnits = physicalUnits(Math.min(n(item.quantity_prepared) + quantity, n(item.quantity_requested)), weight)
+    // Se enseña en la medida en que se trabaja: kilos si va por peso
+    const total = n(item.quantity_requested)
+    const doneAfter = Math.min(round3(n(item.quantity_prepared) + quantity), total)
     setBusy(item.id)
     try {
-      await enqueue('prepare', pedidoId, { itemId: item.id, quantity }, `Preparación ${formatQty(units)} × ${item.product?.code || 'artículo'}`)
+      await enqueue('prepare', pedidoId, { itemId: item.id, quantity }, `Preparación ${formatLineQty(quantity, weight)} × ${item.product?.code || 'artículo'}`)
       await refreshPending()
-      setDone({ title: 'Preparación registrada', lines: [`${formatQty(units)} × ${item.product?.code || item.product?.name}`, `${formatQty(doneUnits)} de ${formatQty(totalUnits)} preparadas`, savedLine()] })
+      setDone({ title: 'Preparación registrada', lines: [`${formatLineQty(quantity, weight)} × ${item.product?.code || item.product?.name}`, `${formatQty(doneAfter)} de ${formatLineQty(total, weight)} ${weight ? 'preparados' : 'preparadas'}`, savedLine()] })
     } catch (e: any) {
       toast.error(userMessage(e, 'No se pudo guardar la preparación'))
     } finally {
@@ -391,34 +392,41 @@ export function PedidoDetalle({ pedidoId, onBack }: { pedidoId: string; onBack: 
             <Label tone="blue">Para preparar · {preps.length}</Label>
             {preps.length === 0 && <div className={cn('text-base', P.muted)}>Nada que preparar en este pedido.</div>}
             {preps.map(item => {
-              // Lo que va por peso («Ud:») está en kilos: aquí se cuenta en unidades físicas
+              // Lo que va por peso («Ud:») se enseña en kilos, que es como va su stock;
+              // las unidades físicas quedan como dato y para marcar un parcial
               const weight = item.evo_unit_weight
-              const kilosLeft = round3(n(item.quantity_requested) - n(item.quantity_prepared))
-              const total = physicalUnits(n(item.quantity_requested), weight), doneQ = physicalUnits(n(item.quantity_prepared), weight)
-              const remaining = physicalUnits(kilosLeft, weight)
+              const totalQ = n(item.quantity_requested), doneQ = n(item.quantity_prepared)
+              const left = round3(totalQ - doneQ)
+              const total = physicalUnits(totalQ, weight)
+              const remaining = physicalUnits(left, weight)
               const value = Math.min(qty[item.id] ?? remaining, remaining) || remaining
-              const finished = kilosLeft <= 0
+              const finished = left <= 0
               // Venta por kilo (0,3): sin selector de cantidad, se prepara todo lo que falta
               const byWeight = hasDecimals(total) || hasDecimals(remaining)
               return (
                 <div key={item.id} className={cn('flex flex-col gap-3 rounded-xl border p-3', P.border, P.panel)}>
                   <div className="flex items-center gap-3">
-                    <div className="flex w-[64px] shrink-0 flex-col items-center">
-                      <span className={cn('text-[36px] font-extrabold leading-none tabular-nums', finished ? 'text-[#4ade80]' : 'text-[#93c5fd]')}>{formatQty(finished ? total : remaining)}</span>
-                      <span className={cn('text-[12px] font-semibold', P.muted)}>{finished ? 'listas' : byWeight ? 'cantidad' : remaining === 1 ? 'unidad' : 'unidades'}</span>
+                    <div className="flex min-w-[64px] shrink-0 flex-col items-center">
+                      <span className={cn('font-extrabold leading-none tabular-nums', weight ? 'text-[30px]' : 'text-[36px]', finished ? 'text-[#4ade80]' : 'text-[#93c5fd]')}>{formatQty(weight ? (finished ? totalQ : left) : (finished ? total : remaining))}</span>
+                      <span className={cn('text-[12px] font-semibold', P.muted)}>{weight ? (finished ? 'kg listos' : 'kg') : finished ? 'listas' : byWeight ? 'cantidad' : remaining === 1 ? 'unidad' : 'unidades'}</span>
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className={cn('text-[17px] font-bold leading-tight', P.text)}>{evoNames.get(item.product_id) || item.product?.name}</div>
-                      <div className={cn('text-[15px]', P.muted)}>{item.product?.code} · {formatQty(doneQ)} de {formatQty(total)}{weight ? ` · ${formatQty(finished ? n(item.quantity_requested) : kilosLeft)} kg` : ''}{!item.assigned_inventory && !finished && ' · sin stock asignado, prepara lo que haya'}</div>
+                      <div className={cn('text-[15px]', P.muted)}>{item.product?.code} · {formatQty(doneQ)} de {formatLineQty(totalQ, weight)}{weight ? ` · ${formatQty(total)} ${total === 1 ? 'unidad' : 'unidades'}` : ''}{!item.assigned_inventory && !finished && ' · sin stock asignado, prepara lo que haya'}</div>
                     </div>
                   </div>
                   {finished ? (
                     <div className="inline-flex items-center gap-2 text-base font-semibold text-[#4ade80]"><Check className="h-5 w-5" /> Preparado</div>
                   ) : (
                     <div className="flex items-center justify-between gap-3">
-                      {!byWeight && <PlantaStepper size="md" value={value} onChange={v => setQty(prev => ({ ...prev, [item.id]: v }))} min={1} max={remaining} />}
+                      {!byWeight && (
+                        <div className="flex flex-col items-center gap-1">
+                          <PlantaStepper size="md" value={value} onChange={v => setQty(prev => ({ ...prev, [item.id]: v }))} min={1} max={remaining} />
+                          {weight ? <span className={cn('text-[12px] font-semibold', P.muted)}>unidades</span> : null}
+                        </div>
+                      )}
                       <BigButton tone="blue" className="h-14 flex-1" disabled={busy === item.id} onClick={() => handlePrepare(item)}>
-                        {busy === item.id ? '...' : `Preparar ${formatQty(byWeight ? remaining : value)}`}
+                        {busy === item.id ? '...' : `Preparar ${weight ? formatLineQty(kilosForUnits(byWeight ? remaining : value, weight, left), weight) : formatQty(byWeight ? remaining : value)}`}
                       </BigButton>
                     </div>
                   )}

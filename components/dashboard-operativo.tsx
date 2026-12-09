@@ -169,7 +169,7 @@ export function DashboardOperativo({ initial }: { initial: OperationalDashboard 
                         <td className="py-2.5 pr-3">
                           <div className="flex items-center gap-2">
                             <div className="h-2 w-20 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${r.total ? Math.min(100, (r.done / r.total) * 100) : 0}%` }} /></div>
-                            <span className="text-xs text-muted-foreground">{r.done}/{r.total}</span>
+                            <span className="text-xs text-muted-foreground">{r.done}/{r.total}{r.unit ? ` ${r.unit}` : ''}</span>
                           </div>
                         </td>
                         <td className="py-2.5"><span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', stateLabel[r.state].className)}>{stateLabel[r.state].label}</span></td>

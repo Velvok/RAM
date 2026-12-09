@@ -40,6 +40,8 @@ export interface PlantaRow {
   material: string
   operator: string
   done: number
+  /** 'kg' si la fila es una preparación por peso */
+  unit?: string
   total: number
   state: 'cortando' | 'pendiente' | 'sin_stock' | 'confirmar' | 'preparando'
   lastActivity: string | null
@@ -321,9 +323,10 @@ export async function getOperationalDashboard(): Promise<OperationalDashboard> {
     })
   }
   for (const p of preps) {
-    // Lo que va por peso está en kilos: aquí se cuenta en unidades físicas
-    const done = physicalUnits(p.quantity_prepared, p.evo_unit_weight), total = physicalUnits(p.quantity_requested, p.evo_unit_weight)
+    // Lo que va por peso se enseña en kilos, como en planta
+    const done = Number(p.quantity_prepared || 0), total = Number(p.quantity_requested)
     plantaRows.push({
+      unit: p.evo_unit_weight ? 'kg' : undefined,
       orderId: p.order_id, orderNumber: p.order?.order_number || '', reference: `PREP ${p.product?.code || ''}`, product: p.product?.code || '',
       material: p.assigned_inventory_id ? 'preparación' : '—', operator: '—', done, total,
       state: !p.assigned_inventory_id ? 'sin_stock' : done > 0 ? 'preparando' : 'pendiente', lastActivity: done > 0 ? p.updated_at : null,

@@ -20,7 +20,7 @@ import { userMessage } from '@/lib/user-error'
 import { cutOutcome, describeLeftovers, sheetsFor } from '@/lib/sheet-plan'
 import { productLength } from '@/lib/planta-tasks'
 import { descriptionsByProduct, lineDisplayName } from '@/lib/line-description'
-import { formatQty, lineUnits, physicalUnits, round3 } from '@/lib/quantity'
+import { formatLineQty, formatQty, lineUnits, physicalUnits, round3 } from '@/lib/quantity'
 
 const n = (v: unknown) => Number(v) || 0
 
@@ -53,19 +53,21 @@ function prepState(p: any, paused: boolean): { label: string; tone: Tone } {
   return n(p.quantity_prepared) > 0 ? { label: 'Preparando', tone: 'info' } : { label: 'Por preparar', tone: 'muted' }
 }
 
-// Kilos de lo que va por peso («Ud:»), debajo de sus unidades
-function kilosNote(quantity: unknown, row: any) {
-  return row?.evo_unit_weight ? <div className="text-xs font-normal text-muted-foreground">{formatQty(n(quantity))} kg</div> : null
+// Unidades físicas de lo que va por peso («Ud:»), debajo de sus kilos
+function unitsNote(quantity: unknown, row: any) {
+  if (!row?.evo_unit_weight) return null
+  const units = physicalUnits(n(quantity), row.evo_unit_weight)
+  return <div className="text-xs font-normal text-muted-foreground">{formatQty(units)} {units === 1 ? 'unidad' : 'unidades'}</div>
 }
 
-function Progress({ done, total, delivered }: { done: number; total: number; delivered: number }) {
+function Progress({ done, total, delivered, unit = '' }: { done: number; total: number; delivered: number; unit?: string }) {
   const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0
   return (
     <div className="flex items-center gap-2">
       <div className="h-2 w-14 overflow-hidden rounded-full bg-muted">
         <div className={cn('h-full rounded-full', pct >= 100 ? 'bg-success' : 'bg-primary')} style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs tabular-nums text-muted-foreground">{formatQty(done)}/{formatQty(total)}{delivered ? ` · ${formatQty(delivered)} entr.` : ''}</span>
+      <span className="text-xs tabular-nums text-muted-foreground">{formatQty(done)}/{formatQty(total)}{unit}{delivered ? ` · ${formatQty(delivered)}${unit} entr.` : ''}</span>
     </div>
   )
 }
@@ -282,14 +284,15 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
               <thead className="border-b border-border"><tr><th className={th}>Línea</th><th className={cn(th, 'text-right')}>Antes</th><th className={cn(th, 'text-right')}>Ahora</th><th className={cn(th, 'text-right')}>Cambio</th></tr></thead>
               <tbody className="divide-y divide-border/60">
                 {(order.lines || []).map((l: any) => {
-                  const before = pu(lineUnits(l), l)
-                  const add = pu(l.quantity_pending_approval, l)
+                  const before = lineUnits(l)
+                  const add = n(l.quantity_pending_approval)
+                  const kg = l.evo_unit_weight ? ' kg' : ''
                   return (
                     <tr key={l.id} className={add ? 'bg-warning/5' : ''}>
                       <td className={td}><span className="font-semibold">{l.product?.code}</span>{!before && add ? <span className="ml-2"><Pill tone="warn">nueva</Pill></span> : null}<div className="text-xs text-muted-foreground">{lineDisplayName(l, l.product)}</div></td>
-                      <td className={cn(td, 'text-right tabular-nums text-muted-foreground')}>{before ? formatQty(before) : '—'}</td>
-                      <td className={cn(td, 'text-right font-semibold tabular-nums')}>{formatQty(before + add)}</td>
-                      <td className={cn(td, 'text-right font-semibold tabular-nums', add ? 'text-success' : 'text-muted-foreground')}>{add ? `+${formatQty(add)}` : '='}</td>
+                      <td className={cn(td, 'text-right tabular-nums text-muted-foreground')}>{before ? `${formatQty(before)}${kg}` : '—'}</td>
+                      <td className={cn(td, 'text-right font-semibold tabular-nums')}>{formatQty(before + add)}{kg}</td>
+                      <td className={cn(td, 'text-right font-semibold tabular-nums', add ? 'text-success' : 'text-muted-foreground')}>{add ? `+${formatQty(add)}${kg}` : '='}</td>
                     </tr>
                   )
                 })}
@@ -387,7 +390,7 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                             <div className="font-semibold text-foreground">{p.product?.code}</div>
                             <div className="text-xs text-muted-foreground">{evoNames.get(p.product_id) || p.product?.name}</div>
                           </td>
-                          <td className={cn(td, 'text-right tabular-nums')}>{formatQty(pu(p.quantity_requested, p))}{kilosNote(p.quantity_requested, p)}</td>
+                          <td className={cn(td, 'text-right tabular-nums')}>{formatLineQty(p.quantity_requested, p.evo_unit_weight)}{unitsNote(p.quantity_requested, p)}</td>
                           <td className={td}>
                             {p.assigned_inventory ? (
                               <span className="whitespace-nowrap"><strong>{p.assigned_inventory.product?.code}</strong> <span className="text-xs text-muted-foreground">· {new Intl.NumberFormat('es-AR').format(n(p.assigned_inventory.stock_disponible))}{p.evo_unit_weight ? ' kg' : ''} disp.</span></span>
@@ -398,7 +401,7 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                           <td className={td}>
                             <div className="flex flex-col items-start gap-1.5">
                               <Pill tone={st.tone}>{st.label}</Pill>
-                              <Progress done={pu(p.quantity_prepared, p)} total={pu(p.quantity_requested, p)} delivered={pu(p.quantity_delivered, p)} />
+                              <Progress done={n(p.quantity_prepared)} total={n(p.quantity_requested)} delivered={n(p.quantity_delivered)} unit={p.evo_unit_weight ? ' kg' : ''} />
                             </div>
                           </td>
                           <td className={cn(td, 'text-right')}>
@@ -427,7 +430,7 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                     {(order.lines || []).map((l: any) => (
                       <tr key={l.id}>
                         <td className={td}><span className="font-semibold">{l.product?.code}</span> <span className="text-muted-foreground">{lineDisplayName(l, l.product)}</span></td>
-                        <td className={cn(td, 'text-right tabular-nums')}>{formatQty(pu(lineUnits(l), l))}{n(l.quantity_pending_approval) ? <span className="ml-1 text-warning">+{formatQty(pu(l.quantity_pending_approval, l))}</span> : null}{kilosNote(lineUnits(l) + n(l.quantity_pending_approval), l)}</td>
+                        <td className={cn(td, 'text-right tabular-nums')}>{formatLineQty(lineUnits(l), l.evo_unit_weight)}{n(l.quantity_pending_approval) ? <span className="ml-1 text-warning">+{formatLineQty(l.quantity_pending_approval, l.evo_unit_weight)}</span> : null}{unitsNote(lineUnits(l) + n(l.quantity_pending_approval), l)}</td>
                         <td className={cn(td, 'text-right tabular-nums text-muted-foreground')}>{formatCurrency(l.unit_price)}</td>
                         <td className={cn(td, 'text-right tabular-nums')}>{formatCurrency(l.subtotal)}</td>
                       </tr>

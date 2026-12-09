@@ -89,7 +89,7 @@ export interface UndoCutOrder {
 }
 
 /**
- * Motivo por el que NO se puede deshacer el último corte de una orden, o null.
+ * Motivo por el que NO se puede deshacer un corte de una orden, o null.
  * `activeLinesTotal` es la suma de las piezas de los cortes vigentes de la
  * orden: si no coincide con lo cortado, hubo una reasignación de por medio
  * (que mueve unidades entre órdenes sin registrar un corte).

@@ -213,7 +213,7 @@ export async function prepareItem(
     order_id: item.order_id,
     activity_type: 'item_prepared',
     description: `${operatorName} preparó ${item.evo_unit_weight
-      ? `${formatQty(physicalUnits(quantityPrepared, item.evo_unit_weight))} unidades (${formatQty(quantityPrepared)} kg)`
+      ? `${formatQty(quantityPrepared)} kg (${formatQty(physicalUnits(quantityPrepared, item.evo_unit_weight))} unidades)`
       : `${formatQty(quantityPrepared)} unidades`} de ${item.product.name}${offlineNote(occurredAt)}`,
     metadata: {
       preparation_item_id: itemId,

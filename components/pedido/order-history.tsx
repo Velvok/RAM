@@ -11,7 +11,7 @@ import { getOrderStatusConfig } from '@/lib/order-status'
 import { cn } from '@/lib/utils'
 import { userMessage } from '@/lib/user-error'
 
-// Historial del pedido, con «Deshacer» en el último corte de cada orden.
+// Historial del pedido, con «Deshacer» en cada corte vigente.
 
 type EvoStatus = 'pendiente' | 'confirmado' | 'error' | 'no_hizo_falta'
 const EVO_CHIP: Record<EvoStatus, { label: string; chip: string; dot: string }> = {
@@ -83,7 +83,7 @@ export function OrderHistory({ orderId, orderNumber, activityLog, onChanged, cla
     if (!target) return
     setBusy(true)
     try {
-      const res = await undoLastCut(target.info.cutOrderId, reason)
+      const res = await undoLastCut(target.info.cutOrderId, reason, target.info.cutLineId)
       toast.success('Corte deshecho', {
         description: res.evo === 'inverso' ? 'Se ha avisado a EVO para que devuelva el stock.' : 'No hizo falta avisar a EVO.',
       })

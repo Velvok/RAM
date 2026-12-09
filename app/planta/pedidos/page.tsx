@@ -9,7 +9,7 @@ import { getOrderStatusConfig } from '@/lib/order-status'
 import { cn } from '@/lib/utils'
 import { fetchWithSnapshot, listOutbox, readSnapshot, saveSnapshot, type QueuedOp } from '@/lib/planta-offline/store'
 import { applyPendingToOrder } from '@/lib/planta-offline/apply'
-import { physicalUnits } from '@/lib/quantity'
+import { formatLineQty } from '@/lib/quantity'
 import { PedidoDetalle } from '@/components/planta/pedido-detalle'
 import { PlantaOfflineBanner, PlantaRefreshButton, PlantaSyncBadge, useSyncState } from '@/components/planta/sync-status'
 
@@ -252,8 +252,8 @@ function OrderCard({ pedido, notes, onOpen }: { pedido: any; notes?: { total: nu
   const cuts: any[] = pedido.cut_orders || []
   const preps: any[] = pedido.preparation_items || []
   const lines = [
-    ...cuts.map(c => ({ key: `c-${c.id}`, code: c.product?.code, qty: Number(c.quantity_requested), done: Number(c.quantity_cut) || 0, state: cutCardState(c) })),
-    ...preps.map(p => ({ key: `p-${p.id}`, code: p.product?.code, qty: physicalUnits(p.quantity_requested, p.evo_unit_weight), done: physicalUnits(p.quantity_prepared, p.evo_unit_weight), state: Number(p.quantity_prepared) >= Number(p.quantity_requested) ? 'terminada' : 'preparar' })),
+    ...cuts.map(c => ({ key: `c-${c.id}`, code: c.product?.code, qty: String(Number(c.quantity_requested)), done: Number(c.quantity_cut) || 0, state: cutCardState(c) })),
+    ...preps.map(p => ({ key: `p-${p.id}`, code: p.product?.code, qty: formatLineQty(p.quantity_requested, p.evo_unit_weight), done: Number(p.quantity_prepared) || 0, state: Number(p.quantity_prepared) >= Number(p.quantity_requested) ? 'terminada' : 'preparar' })),
   ]
   const visible = lines.slice(0, 4)
   const barColor = task === 'terminado' ? 'bg-[#16a34a]' : task === 'preparar' ? 'bg-[#3b82f6]' : 'bg-[#f59e0b]'

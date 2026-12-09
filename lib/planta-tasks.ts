@@ -1,5 +1,6 @@
 import { extractSizeFromCode } from '@/lib/product-utils'
 import { cutOutcome, isExactLength, piecesPerSheet, round2 } from '@/lib/sheet-plan'
+import { physicalUnits, round3 } from '@/lib/quantity'
 
 // Lógica pura de la pantalla de planta: qué tarea hay en cada pedido, en qué
 // estado está cada tarjeta de corte y qué chapa usar. Sin dependencias de UI
@@ -21,6 +22,8 @@ export interface PrepLike {
   quantity_requested: number | string
   quantity_prepared?: number | string | null
   assigned_inventory_id?: string | null
+  /** Kilos por unidad física si la preparación va por peso (cantidades en kilos) */
+  evo_unit_weight?: number | string | null
 }
 
 const n = (v: unknown) => Number(v) || 0
@@ -61,8 +64,9 @@ export function orderProgress(order: { cut_orders?: CutLike[] | null; preparatio
   const cuts = order.cut_orders || []
   const preps = order.preparation_items || []
   return {
-    done: cuts.reduce((s, c) => s + n(c.quantity_cut), 0) + preps.reduce((s, p) => s + n(p.quantity_prepared), 0),
-    total: cuts.reduce((s, c) => s + n(c.quantity_requested), 0) + preps.reduce((s, p) => s + n(p.quantity_requested), 0),
+    // El avance suma piezas: lo que va por peso (en kilos) cuenta por sus unidades físicas
+    done: round3(cuts.reduce((s, c) => s + n(c.quantity_cut), 0) + preps.reduce((s, p) => s + physicalUnits(p.quantity_prepared, p.evo_unit_weight), 0)),
+    total: round3(cuts.reduce((s, c) => s + n(c.quantity_requested), 0) + preps.reduce((s, p) => s + physicalUnits(p.quantity_requested, p.evo_unit_weight), 0)),
   }
 }
 
