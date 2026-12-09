@@ -20,7 +20,7 @@ import { userMessage } from '@/lib/user-error'
 import { cutOutcome, describeLeftovers, sheetsFor } from '@/lib/sheet-plan'
 import { productLength } from '@/lib/planta-tasks'
 import { descriptionsByProduct, lineDisplayName } from '@/lib/line-description'
-import { formatQty, lineUnits } from '@/lib/quantity'
+import { formatQty, lineUnits, physicalUnits, round3 } from '@/lib/quantity'
 
 const n = (v: unknown) => Number(v) || 0
 
@@ -51,6 +51,11 @@ function prepState(p: any, paused: boolean): { label: string; tone: Tone } {
   if (n(p.quantity_prepared) >= n(p.quantity_requested)) return { label: 'Preparado', tone: 'ok' }
   if (!p.assigned_inventory_id) return { label: paused ? 'Bloquea' : 'Sin asignar', tone: paused ? 'bad' : 'warn' }
   return n(p.quantity_prepared) > 0 ? { label: 'Preparando', tone: 'info' } : { label: 'Por preparar', tone: 'muted' }
+}
+
+// Kilos de lo que va por peso («Ud:»), debajo de sus unidades
+function kilosNote(quantity: unknown, row: any) {
+  return row?.evo_unit_weight ? <div className="text-xs font-normal text-muted-foreground">{formatQty(n(quantity))} kg</div> : null
 }
 
 function Progress({ done, total, delivered }: { done: number; total: number; delivered: number }) {
@@ -190,18 +195,20 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
   }
 
   // Resumen
-  const units = (order.lines || []).reduce((s: number, l: any) => s + lineUnits(l), 0)
-  const pendingUnits = pendingLines.reduce((s: number, l: any) => s + n(l.quantity_pending_approval), 0)
-  const done = cuts.reduce((s, c) => s + n(c.quantity_cut), 0) + preps.reduce((s, p) => s + n(p.quantity_prepared), 0)
-  const total = cuts.reduce((s, c) => s + n(c.quantity_requested), 0) + preps.reduce((s, p) => s + n(p.quantity_requested), 0)
-  const delivered = cuts.reduce((s, c) => s + n(c.quantity_delivered), 0) + preps.reduce((s, p) => s + n(p.quantity_delivered), 0)
-  const missingUnits = cuts.filter(c => !c.material_base_id && c.status === 'pendiente').reduce((s, c) => s + n(c.quantity_requested) - n(c.quantity_cut), 0)
-    + preps.filter(p => !p.assigned_inventory_id).reduce((s, p) => s + n(p.quantity_requested) - n(p.quantity_prepared), 0)
+  // Lo que va por peso («Ud:») está guardado en kilos: el resumen cuenta unidades físicas
+  const pu = (quantity: unknown, row: any) => physicalUnits(n(quantity), row?.evo_unit_weight)
+  const units = round3((order.lines || []).reduce((s: number, l: any) => s + pu(lineUnits(l), l), 0))
+  const pendingUnits = round3(pendingLines.reduce((s: number, l: any) => s + pu(l.quantity_pending_approval, l), 0))
+  const done = round3(cuts.reduce((s, c) => s + n(c.quantity_cut), 0) + preps.reduce((s, p) => s + pu(p.quantity_prepared, p), 0))
+  const total = round3(cuts.reduce((s, c) => s + n(c.quantity_requested), 0) + preps.reduce((s, p) => s + pu(p.quantity_requested, p), 0))
+  const delivered = round3(cuts.reduce((s, c) => s + n(c.quantity_delivered), 0) + preps.reduce((s, p) => s + pu(p.quantity_delivered, p), 0))
+  const missingUnits = round3(cuts.filter(c => !c.material_base_id && c.status === 'pendiente').reduce((s, c) => s + n(c.quantity_requested) - n(c.quantity_cut), 0)
+    + preps.filter(p => !p.assigned_inventory_id).reduce((s, p) => s + pu(p.quantity_requested, p) - pu(p.quantity_prepared, p), 0))
   const tiles = [
     { label: 'Cliente', value: order.client?.business_name || 'Sin cliente', detail: order.client?.tax_id ? `CUIT ${order.client.tax_id}` : order.client?.contact_name || '' },
     { label: 'Unidades pedidas', value: `${formatQty(units)}${pendingUnits ? ` +${formatQty(pendingUnits)}` : ''}`, detail: pendingUnits ? `${formatQty(pendingUnits)} pendientes de aprobar` : `${(order.lines || []).length} línea${(order.lines || []).length === 1 ? '' : 's'}` },
-    { label: 'Planta', value: total ? `${done} / ${total}` : '—', detail: total ? (missingUnits ? `${missingUnits} unidades sin stock asignado` : done >= total ? 'todo cortado y preparado' : `${total - done} por hacer`) : 'sin órdenes todavía', warn: missingUnits > 0 },
-    { label: 'Entregado', value: delivered ? `${delivered} / ${total}` : '—', detail: order.delivered_at ? formatDate(order.delivered_at) : delivered ? 'entrega parcial' : 'sin remito de EVO' },
+    { label: 'Planta', value: total ? `${formatQty(done)} / ${formatQty(total)}` : '—', detail: total ? (missingUnits ? `${formatQty(missingUnits)} unidades sin stock asignado` : done >= total ? 'todo cortado y preparado' : `${formatQty(total - done)} por hacer`) : 'sin órdenes todavía', warn: missingUnits > 0 },
+    { label: 'Entregado', value: delivered ? `${formatQty(delivered)} / ${formatQty(total)}` : '—', detail: order.delivered_at ? formatDate(order.delivered_at) : delivered ? 'entrega parcial' : 'sin remito de EVO' },
   ]
 
   const lastActive = (deliveries || []).find(d => d.is_active)
@@ -275,14 +282,14 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
               <thead className="border-b border-border"><tr><th className={th}>Línea</th><th className={cn(th, 'text-right')}>Antes</th><th className={cn(th, 'text-right')}>Ahora</th><th className={cn(th, 'text-right')}>Cambio</th></tr></thead>
               <tbody className="divide-y divide-border/60">
                 {(order.lines || []).map((l: any) => {
-                  const before = lineUnits(l)
-                  const add = n(l.quantity_pending_approval)
+                  const before = pu(lineUnits(l), l)
+                  const add = pu(l.quantity_pending_approval, l)
                   return (
                     <tr key={l.id} className={add ? 'bg-warning/5' : ''}>
                       <td className={td}><span className="font-semibold">{l.product?.code}</span>{!before && add ? <span className="ml-2"><Pill tone="warn">nueva</Pill></span> : null}<div className="text-xs text-muted-foreground">{lineDisplayName(l, l.product)}</div></td>
                       <td className={cn(td, 'text-right tabular-nums text-muted-foreground')}>{before ? formatQty(before) : '—'}</td>
                       <td className={cn(td, 'text-right font-semibold tabular-nums')}>{formatQty(before + add)}</td>
-                      <td className={cn(td, 'text-right font-semibold tabular-nums', add ? 'text-success' : 'text-muted-foreground')}>{add ? `+${add}` : '='}</td>
+                      <td className={cn(td, 'text-right font-semibold tabular-nums', add ? 'text-success' : 'text-muted-foreground')}>{add ? `+${formatQty(add)}` : '='}</td>
                     </tr>
                   )
                 })}
@@ -380,10 +387,10 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                             <div className="font-semibold text-foreground">{p.product?.code}</div>
                             <div className="text-xs text-muted-foreground">{evoNames.get(p.product_id) || p.product?.name}</div>
                           </td>
-                          <td className={cn(td, 'text-right tabular-nums')}>{formatQty(n(p.quantity_requested))}</td>
+                          <td className={cn(td, 'text-right tabular-nums')}>{formatQty(pu(p.quantity_requested, p))}{kilosNote(p.quantity_requested, p)}</td>
                           <td className={td}>
                             {p.assigned_inventory ? (
-                              <span className="whitespace-nowrap"><strong>{p.assigned_inventory.product?.code}</strong> <span className="text-xs text-muted-foreground">· {new Intl.NumberFormat('es-AR').format(n(p.assigned_inventory.stock_disponible))} disp.</span></span>
+                              <span className="whitespace-nowrap"><strong>{p.assigned_inventory.product?.code}</strong> <span className="text-xs text-muted-foreground">· {new Intl.NumberFormat('es-AR').format(n(p.assigned_inventory.stock_disponible))}{p.evo_unit_weight ? ' kg' : ''} disp.</span></span>
                             ) : (
                               <Pill tone={paused ? 'bad' : 'warn'}>Sin asignar</Pill>
                             )}
@@ -391,7 +398,7 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                           <td className={td}>
                             <div className="flex flex-col items-start gap-1.5">
                               <Pill tone={st.tone}>{st.label}</Pill>
-                              <Progress done={n(p.quantity_prepared)} total={n(p.quantity_requested)} delivered={n(p.quantity_delivered)} />
+                              <Progress done={pu(p.quantity_prepared, p)} total={pu(p.quantity_requested, p)} delivered={pu(p.quantity_delivered, p)} />
                             </div>
                           </td>
                           <td className={cn(td, 'text-right')}>
@@ -420,7 +427,7 @@ export default function OrderDetailClient({ initialOrder, canDelete }: { initial
                     {(order.lines || []).map((l: any) => (
                       <tr key={l.id}>
                         <td className={td}><span className="font-semibold">{l.product?.code}</span> <span className="text-muted-foreground">{lineDisplayName(l, l.product)}</span></td>
-                        <td className={cn(td, 'text-right tabular-nums')}>{formatQty(lineUnits(l))}{n(l.quantity_pending_approval) ? <span className="ml-1 text-warning">+{formatQty(n(l.quantity_pending_approval))}</span> : null}</td>
+                        <td className={cn(td, 'text-right tabular-nums')}>{formatQty(pu(lineUnits(l), l))}{n(l.quantity_pending_approval) ? <span className="ml-1 text-warning">+{formatQty(pu(l.quantity_pending_approval, l))}</span> : null}{kilosNote(lineUnits(l) + n(l.quantity_pending_approval), l)}</td>
                         <td className={cn(td, 'text-right tabular-nums text-muted-foreground')}>{formatCurrency(l.unit_price)}</td>
                         <td className={cn(td, 'text-right tabular-nums')}>{formatCurrency(l.subtotal)}</td>
                       </tr>

@@ -9,6 +9,7 @@ import { revalidateOrders, revalidateStock, revalidateOrderStatus } from '@/lib/
 import { notifyPedidoCompletado } from '@/lib/ram-outbound'
 import { extractSizeFromCode } from '@/lib/product-utils'
 import { lineUnits, lineUnitsUpdate } from '@/lib/order-modification'
+import { formatQty } from '@/lib/quantity'
 import { UserError, userMessage } from '@/lib/user-error'
 import { proposePlan } from '@/lib/sheet-plan'
 import { changeReservation } from '@/lib/cut-reservations'
@@ -389,7 +390,7 @@ async function createLineFulfillmentOnHold(
   try {
     const { createPreparationItem } = await import('./preparation')
     console.log(`   → Llamando a createPreparationItem...`)
-    const result = await createPreparationItem(orderId, line.id, line.product_id, units, false, line.evo_item_number || null) // false = no reservar stock
+    const result = await createPreparationItem(orderId, line.id, line.product_id, units, false, line.evo_item_number || null, line.evo_unit_weight) // false = no reservar stock
     console.log(`✅ Preparation item creado (sin stock reservado):`, result)
     return true
   } catch (prepError: any) {
@@ -434,7 +435,9 @@ async function checkLineStock(
     const stockDisponible = inventory?.stock_disponible || 0
 
     if (!inventory || stockDisponible < units) {
-      errors.push(`No hay stock suficiente para ${line.product?.name} (${line.product?.code}). Disponible: ${stockDisponible}, Solicitado: ${units}. Sugiero aprobar el pedido en pausa.`)
+      // Lo que va por peso («Ud:») se compara en kilos, que es como llega su stock
+      const unit = line.evo_unit_weight ? ' kg' : ''
+      errors.push(`No hay stock suficiente para ${line.product?.name} (${line.product?.code}). Disponible: ${formatQty(Number(stockDisponible))}${unit}, Solicitado: ${formatQty(units)}${unit}. Sugiero aprobar el pedido en pausa.`)
     }
   }
 }
@@ -554,7 +557,7 @@ async function createLineFulfillment(
     try {
       const { createPreparationItem } = await import('./preparation')
       console.log(`   → Llamando a createPreparationItem...`)
-      const result = await createPreparationItem(orderId, line.id, line.product_id, units, true, line.evo_item_number || null)
+      const result = await createPreparationItem(orderId, line.id, line.product_id, units, true, line.evo_item_number || null, line.evo_unit_weight)
       console.log(`✅ Preparation item creado:`, result)
       console.log(`✅ Stock reservado: ${units} unidades`)
     } catch (prepError: any) {

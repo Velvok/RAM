@@ -3,7 +3,7 @@ import { after } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
 import { createWebhookVerifier } from '@/lib/webhook-security'
-import { applyOrderModification, MODIFIABLE_APPROVED_STATUSES } from '@/lib/order-modification'
+import { applyOrderModification, MODIFIABLE_APPROVED_STATUSES, storedItemQuantity } from '@/lib/order-modification'
 import { approveOrderOnHold, updateOrderStatus } from '@/app/actions/orders'
 import { isMostrador, shouldAutoApprove } from '@/lib/mostrador'
 import { cleanEvoDescription } from '@/lib/line-description'
@@ -515,15 +515,20 @@ async function processPedidoNuevo(payload: PedidoNuevoPayload, eventKey: string)
     // Crear líneas del pedido en bulk
     const orderLines = payload.items
       .filter(item => productIds.has(item.id_articulo))
-      .map(item => ({
-        order_id: order.id,
-        product_id: productIds.get(item.id_articulo)!.id,
-        quantity: item.cantidad,
-        unit_price: 0,
-        subtotal: 0,
-        evo_item_number: item.nro_item != null ? String(item.nro_item) : null,
-        evo_description: cleanEvoDescription(item.descripcion)
-      }))
+      .map(item => {
+        // Con «Ud:» la línea se guarda en kilos y con su peso por unidad
+        const stored = storedItemQuantity(item)
+        return {
+          order_id: order.id,
+          product_id: productIds.get(item.id_articulo)!.id,
+          quantity: stored.quantity,
+          unit_price: 0,
+          subtotal: 0,
+          evo_item_number: item.nro_item != null ? String(item.nro_item) : null,
+          evo_description: cleanEvoDescription(item.descripcion),
+          evo_unit_weight: stored.unitWeight
+        }
+      })
 
     if (orderLines.length > 0) {
       const { error: linesError } = await supabase
@@ -553,10 +558,12 @@ async function processPedidoNuevo(payload: PedidoNuevoPayload, eventKey: string)
       const requiresPreparation = product.category === 'accesorios' || (product.category?.includes('accesorio') ?? false)
 
       if (requiresPreparation) {
+        const stored = storedItemQuantity(item)
         preparationItems.push({
           order_id: order.id,
           product_id: product.id,
-          quantity_requested: item.cantidad,
+          quantity_requested: stored.quantity,
+          evo_unit_weight: stored.unitWeight,
           status: 'pendiente',
           ref_evo: ref_evo
         })

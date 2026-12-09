@@ -9,6 +9,19 @@ export function cleanEvoDescription(raw: unknown): string | null {
   return s || null
 }
 
+/**
+ * Kilos que EVO ya calculó para la línea: el número detrás de «Ud:»
+ * («PERFIL C GALVA 80*40*2,0mmX6M Ud: 160.000» → 160). Confirmado por EVO: si
+ * llega «Ud:», siempre son kilos. Sin «Ud:» o con un número que no se entiende → null.
+ */
+export function kilosFromDescription(raw: unknown): number | null {
+  if (typeof raw !== 'string') return null
+  const match = raw.match(/\bUd:\s*([\d.,]+)/i)
+  if (!match || !/^\d+(\.\d+)?$/.test(match[1])) return null
+  const kilos = Number(match[1])
+  return Number.isFinite(kilos) && kilos > 0 ? kilos : null
+}
+
 /** Nombre que se enseña de una línea: la descripción de EVO si la hay, si no el del producto. */
 export function lineDisplayName(
   line: { evo_description?: string | null } | null | undefined,

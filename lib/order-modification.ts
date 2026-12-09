@@ -1,7 +1,8 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { moveCutReservation, type CutForReservation } from '@/lib/cut-reservations'
-import { cleanEvoDescription } from './line-description'
-import { lineUnits, round3 } from './quantity'
+import { cleanEvoDescription, kilosFromDescription } from './line-description'
+import { isChapaProduct } from './product-utils'
+import { evoItemQuantity, lineUnits, round3 } from './quantity'
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>
 
@@ -26,6 +27,14 @@ interface FulfillmentItem {
   inventoryId: string | null
   /** Solo cortes: datos para calcular su reserva (chapas de lo pendiente + piezas cortadas) */
   cut?: CutForReservation
+}
+
+/**
+ * Cantidad con la que se guarda un artículo que manda EVO: en kilos y con su
+ * peso por unidad si trae «Ud:» y no es una pieza de corte (ver lib/quantity).
+ */
+export function storedItemQuantity(item: { id_articulo: string; cantidad: number; descripcion?: string }) {
+  return evoItemQuantity(item.cantidad, kilosFromDescription(item.descripcion), isChapaProduct(item.id_articulo))
 }
 
 // Unidades aprobadas de una línea (mismo criterio que approveOrder), sin redondear
@@ -132,22 +141,25 @@ export async function applyOrderModification(
   const warnings: string[] = []
 
   // Cantidad objetivo por producto (sumando líneas del mismo artículo)
-  const targets = new Map<string, { quantity: number; evoItemNumber: string | null; description: string | null }>()
+  // (en kilos si el artículo trae «Ud:», igual que al entrar el pedido)
+  const targets = new Map<string, { quantity: number; evoItemNumber: string | null; description: string | null; unitWeight: number | null }>()
   for (const item of items) {
     const product = productIds.get(item.id_articulo)
     if (!product) continue
     const prev = targets.get(product.id)
+    const stored = storedItemQuantity(item)
     targets.set(product.id, {
-      quantity: round3((prev?.quantity || 0) + Number(item.cantidad)),
+      quantity: round3((prev?.quantity || 0) + stored.quantity),
       evoItemNumber: prev?.evoItemNumber ?? (item.nro_item != null ? String(item.nro_item) : null),
-      description: prev?.description ?? cleanEvoDescription(item.descripcion)
+      description: prev?.description ?? cleanEvoDescription(item.descripcion),
+      unitWeight: prev ? prev.unitWeight : stored.unitWeight
     })
   }
 
   const [linesRes, cutsRes, prepsRes] = await Promise.all([
     supabase
       .from('order_lines')
-      .select('id, product_id, quantity, units, quantity_pending_approval, evo_item_number, evo_description, created_at')
+      .select('id, product_id, quantity, units, quantity_pending_approval, evo_item_number, evo_description, evo_unit_weight, created_at')
       .eq('order_id', order.id)
       .order('created_at', { ascending: true }),
     supabase
@@ -220,6 +232,17 @@ export async function applyOrderModification(
         if (error) console.warn('⚠️ No se pudo actualizar la descripción de EVO:', error.message)
       }
     }
+    // Peso por unidad al día en las líneas y sus preparaciones (mismo criterio)
+    const unitWeight = targets.get(productId)?.unitWeight
+    if (unitWeight) {
+      const stale = productLines.filter(l => Number(l.evo_unit_weight) !== unitWeight).map(l => l.id)
+      if (stale.length) {
+        const { error } = await supabase.from('order_lines').update({ evo_unit_weight: unitWeight }).in('id', stale)
+        if (error) console.warn('⚠️ No se pudo actualizar el peso por unidad de la línea:', error.message)
+        const { error: prepError } = await supabase.from('preparation_items').update({ evo_unit_weight: unitWeight }).in('order_line_id', stale)
+        if (prepError) console.warn('⚠️ No se pudo actualizar el peso por unidad de la preparación:', prepError.message)
+      }
+    }
     const approved = round3(productLines.reduce((sum, l) => sum + lineUnits(l), 0))
 
     // EVO retira una línea que solo tenía unidades pendientes de aprobar: se elimina
@@ -247,6 +270,7 @@ export async function applyOrderModification(
           subtotal: 0,
           evo_item_number: targets.get(productId)?.evoItemNumber ?? null,
           evo_description: targets.get(productId)?.description ?? null,
+          evo_unit_weight: targets.get(productId)?.unitWeight ?? null,
         })
         if (error) throw new Error(`Error creando línea nueva: ${error.message}`)
         continue

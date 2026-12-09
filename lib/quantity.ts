@@ -17,3 +17,50 @@ export const hasDecimals = (v: number) => Math.abs(round3(v) - Math.round(v)) > 
 export function formatQty(v: number): string {
   return new Intl.NumberFormat('es-AR', { maximumFractionDigits: 3 }).format(round3(v))
 }
+
+// --- Artículos por peso (EVO manda «Ud: N» en la descripción) ---
+// RAM carga el pedido en unidades físicas (10 perfiles) y EVO calcula los kilos
+// (160). El stock de esos artículos va en kilos, así que la línea y su
+// preparación se guardan en kilos, con el peso de cada unidad al lado
+// (evo_unit_weight) para enseñar y avisar a EVO en unidades.
+
+/**
+ * Cantidad con la que se guarda un artículo del pedido de EVO. Con kilos (y sin
+ * ser una pieza de corte) son los kilos y el peso por unidad; si no, la cantidad
+ * tal cual. Si los kilos coinciden con la cantidad (tornillos: 0,3 y «Ud: 0.300»)
+ * ya venía en kilos y no hay unidades que guardar.
+ */
+export function evoItemQuantity(
+  cantidad: number | string,
+  kilos: number | null,
+  isCut: boolean
+): { quantity: number; unitWeight: number | null } {
+  const units = Number(cantidad) || 0
+  if (isCut || !kilos || kilos <= 0 || units <= 0 || round3(kilos) === round3(units)) {
+    return { quantity: units, unitWeight: null }
+  }
+  return { quantity: round3(kilos), unitWeight: Math.round((kilos / units) * 1e6) / 1e6 }
+}
+
+/** Unidades físicas de una cantidad guardada en kilos. Sin peso por unidad, la misma cantidad. */
+export function physicalUnits(quantity: number | string | null | undefined, unitWeight?: number | string | null): number {
+  const q = Number(quantity) || 0
+  const w = Number(unitWeight) || 0
+  if (w <= 0) return round3(q)
+  const units = q / w
+  // Los kilos van con 3 decimales: 4 unidades pueden salir como 3,99997
+  const whole = Math.round(units)
+  return Math.abs(units - whole) < 0.005 ? whole : round3(units)
+}
+
+/**
+ * Kilos de `units` unidades físicas, sin pasarse de lo que queda. Las últimas
+ * unidades se llevan el resto, para que los parciales sumen el total exacto.
+ */
+export function kilosForUnits(units: number, unitWeight: number | string | null | undefined, remaining: number): number {
+  const left = round3(remaining)
+  const w = Number(unitWeight) || 0
+  if (w <= 0) return Math.min(round3(units), left)
+  if (units >= physicalUnits(left, w)) return left
+  return Math.min(round3(units * w), left)
+}

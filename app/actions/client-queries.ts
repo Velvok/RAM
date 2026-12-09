@@ -81,6 +81,7 @@ export async function getOrdersForPlanta() {
         quantity_requested,
         quantity_prepared,
         assigned_inventory_id,
+        evo_unit_weight,
         product:products(code)
       )
     `)
@@ -108,6 +109,7 @@ export async function getOrdersForPlanta() {
         quantity_requested,
         quantity_prepared,
         assigned_inventory_id,
+        evo_unit_weight,
         product:products(code)
       )
     `)

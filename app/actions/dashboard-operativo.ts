@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/auth/guards'
 import { createAdminClient } from '@/lib/supabase/server'
 import { extractFamilyCode, extractSizeFromCode } from '@/lib/product-utils'
 import { lineUnits } from '@/lib/order-modification'
+import { physicalUnits } from '@/lib/quantity'
 import { getPlantaAlerts } from '@/lib/planta-status'
 
 // Dashboard operativo: qué hay que hacer ahora, qué pasa en planta y qué
@@ -129,7 +130,7 @@ export async function getOperationalDashboard(): Promise<OperationalDashboard> {
       .in('status', ['pendiente', 'pendiente_confirmacion']),
     supabase
       .from('preparation_items')
-      .select('id, order_id, product_id, status, quantity_requested, quantity_prepared, assigned_inventory_id, updated_at, product:products(code, name), order:orders!preparation_items_order_id_fkey(status, order_number)')
+      .select('id, order_id, product_id, status, quantity_requested, quantity_prepared, evo_unit_weight, assigned_inventory_id, updated_at, product:products(code, name), order:orders!preparation_items_order_id_fkey(status, order_number)')
       .in('status', ['pendiente', 'en_proceso']),
     supabase
       .from('order_activity_log')
@@ -236,9 +237,9 @@ export async function getOperationalDashboard(): Promise<OperationalDashboard> {
 
   const nuevosSinStock = nuevos.filter(o => unitsWithoutStock(o) > 0).length
   const pausaUnidades = cuts.filter(c => !c.material_base_id).reduce((s, c) => s + Number(c.quantity_requested), 0)
-    + preps.filter(p => !p.assigned_inventory_id).reduce((s, p) => s + Number(p.quantity_requested), 0)
+    + preps.filter(p => !p.assigned_inventory_id).reduce((s, p) => s + physicalUnits(p.quantity_requested, p.evo_unit_weight), 0)
   const enCorteUnidades = cuts.filter(c => c.material_base_id && c.status === 'pendiente').reduce((s, c) => s + (Number(c.quantity_requested) - Number(c.quantity_cut || 0)), 0)
-    + preps.filter(p => p.assigned_inventory_id).reduce((s, p) => s + (Number(p.quantity_requested) - Number(p.quantity_prepared || 0)), 0)
+    + preps.filter(p => p.assigned_inventory_id).reduce((s, p) => s + physicalUnits(Number(p.quantity_requested) - Number(p.quantity_prepared || 0), p.evo_unit_weight), 0)
 
   const finishedAt = (o: any) => {
     const times = [...(o.cut_orders || []), ...(o.preparation_items || [])].map((x: any) => x.finished_at).filter(Boolean).map((t: string) => new Date(t).getTime())
@@ -320,7 +321,8 @@ export async function getOperationalDashboard(): Promise<OperationalDashboard> {
     })
   }
   for (const p of preps) {
-    const done = Number(p.quantity_prepared || 0), total = Number(p.quantity_requested)
+    // Lo que va por peso está en kilos: aquí se cuenta en unidades físicas
+    const done = physicalUnits(p.quantity_prepared, p.evo_unit_weight), total = physicalUnits(p.quantity_requested, p.evo_unit_weight)
     plantaRows.push({
       orderId: p.order_id, orderNumber: p.order?.order_number || '', reference: `PREP ${p.product?.code || ''}`, product: p.product?.code || '',
       material: p.assigned_inventory_id ? 'preparación' : '—', operator: '—', done, total,

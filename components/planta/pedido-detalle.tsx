@@ -17,7 +17,7 @@ import { userMessage } from '@/lib/user-error'
 import { cutOutcome, describeLeftovers, sheetsFor } from '@/lib/sheet-plan'
 import { SheetMini, SheetPlan } from '@/components/sheet-bar'
 import { descriptionsByProduct } from '@/lib/line-description'
-import { formatQty, hasDecimals, round3 } from '@/lib/quantity'
+import { formatQty, hasDecimals, kilosForUnits, physicalUnits, round3 } from '@/lib/quantity'
 
 const STATE_RANK: Record<CutCardState, number> = { confirmar_recogida: 0, cortando: 1, por_empezar: 2, sin_chapa: 3, terminada: 4 }
 
@@ -193,14 +193,21 @@ export function PedidoDetalle({ pedidoId, onBack }: { pedidoId: string; onBack: 
   async function handlePrepare(item: any) {
     if (!operator) return
     const remaining = round3(n(item.quantity_requested) - n(item.quantity_prepared))
+    // Lo que va por peso («Ud:») está guardado en kilos: el operario cuenta
+    // unidades físicas y aquí se pasan a kilos (sin peso por unidad es lo mismo)
+    const weight = item.evo_unit_weight
+    const remainingUnits = physicalUnits(remaining, weight)
     // Con decimales (venta por kilo) se prepara todo lo que falta de una vez
-    const quantity = hasDecimals(remaining) ? remaining : Math.min(qty[item.id] ?? remaining, remaining)
+    const units = hasDecimals(remainingUnits) ? remainingUnits : Math.min(qty[item.id] ?? remainingUnits, remainingUnits)
+    const quantity = kilosForUnits(units, weight, remaining)
     if (quantity <= 0) return
+    const totalUnits = physicalUnits(n(item.quantity_requested), weight)
+    const doneUnits = physicalUnits(Math.min(n(item.quantity_prepared) + quantity, n(item.quantity_requested)), weight)
     setBusy(item.id)
     try {
-      await enqueue('prepare', pedidoId, { itemId: item.id, quantity }, `Preparación ${formatQty(quantity)} × ${item.product?.code || 'artículo'}`)
+      await enqueue('prepare', pedidoId, { itemId: item.id, quantity }, `Preparación ${formatQty(units)} × ${item.product?.code || 'artículo'}`)
       await refreshPending()
-      setDone({ title: 'Preparación registrada', lines: [`${formatQty(quantity)} × ${item.product?.code || item.product?.name}`, `${formatQty(Math.min(n(item.quantity_prepared) + quantity, n(item.quantity_requested)))} de ${formatQty(n(item.quantity_requested))} preparadas`, savedLine()] })
+      setDone({ title: 'Preparación registrada', lines: [`${formatQty(units)} × ${item.product?.code || item.product?.name}`, `${formatQty(doneUnits)} de ${formatQty(totalUnits)} preparadas`, savedLine()] })
     } catch (e: any) {
       toast.error(userMessage(e, 'No se pudo guardar la preparación'))
     } finally {
@@ -384,10 +391,13 @@ export function PedidoDetalle({ pedidoId, onBack }: { pedidoId: string; onBack: 
             <Label tone="blue">Para preparar · {preps.length}</Label>
             {preps.length === 0 && <div className={cn('text-base', P.muted)}>Nada que preparar en este pedido.</div>}
             {preps.map(item => {
-              const total = n(item.quantity_requested), doneQ = n(item.quantity_prepared)
-              const remaining = round3(total - doneQ)
+              // Lo que va por peso («Ud:») está en kilos: aquí se cuenta en unidades físicas
+              const weight = item.evo_unit_weight
+              const kilosLeft = round3(n(item.quantity_requested) - n(item.quantity_prepared))
+              const total = physicalUnits(n(item.quantity_requested), weight), doneQ = physicalUnits(n(item.quantity_prepared), weight)
+              const remaining = physicalUnits(kilosLeft, weight)
               const value = Math.min(qty[item.id] ?? remaining, remaining) || remaining
-              const finished = remaining <= 0
+              const finished = kilosLeft <= 0
               // Venta por kilo (0,3): sin selector de cantidad, se prepara todo lo que falta
               const byWeight = hasDecimals(total) || hasDecimals(remaining)
               return (
@@ -399,7 +409,7 @@ export function PedidoDetalle({ pedidoId, onBack }: { pedidoId: string; onBack: 
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className={cn('text-[17px] font-bold leading-tight', P.text)}>{evoNames.get(item.product_id) || item.product?.name}</div>
-                      <div className={cn('text-[15px]', P.muted)}>{item.product?.code} · {formatQty(doneQ)} de {formatQty(total)}{!item.assigned_inventory && !finished && ' · sin stock asignado, prepara lo que haya'}</div>
+                      <div className={cn('text-[15px]', P.muted)}>{item.product?.code} · {formatQty(doneQ)} de {formatQty(total)}{weight ? ` · ${formatQty(finished ? n(item.quantity_requested) : kilosLeft)} kg` : ''}{!item.assigned_inventory && !finished && ' · sin stock asignado, prepara lo que haya'}</div>
                     </div>
                   </div>
                   {finished ? (

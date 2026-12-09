@@ -6,7 +6,7 @@ import { revalidateOrders, revalidateStock } from '@/lib/revalidate'
 import { notifyChapaPreparada } from '@/lib/ram-outbound'
 import { offlineNote } from '@/lib/planta-offline-time'
 import { UserError } from '@/lib/user-error'
-import { round3 } from '@/lib/quantity'
+import { formatQty, physicalUnits, round3 } from '@/lib/quantity'
 
 /**
  * Crear preparation_item para un artículo que no requiere corte
@@ -18,7 +18,9 @@ export async function createPreparationItem(
   productId: string,
   quantityRequested: number,
   reserveStock: boolean = true,
-  evoItemNumber?: string | null
+  evoItemNumber?: string | null,
+  /** Kilos de cada unidad física si la línea va por peso («Ud:»); la cantidad ya viene en kilos */
+  unitWeight?: number | null
 ) {
   await requireAdmin()
 
@@ -48,6 +50,7 @@ export async function createPreparationItem(
     }
 
     selectedInventory = inventory[0]
+    const unit = unitWeight ? ' kg' : ''
 
     // 2. Verificar que hay suficiente stock
     if (selectedInventory.stock_disponible < quantityRequested) {
@@ -58,7 +61,7 @@ export async function createPreparationItem(
         .single()
       
       throw new UserError(
-        `Stock insuficiente de ${product?.name}. Disponible: ${selectedInventory.stock_disponible}, Solicitado: ${quantityRequested}. Sugiero aprobar el pedido en pausa.`
+        `Stock insuficiente de ${product?.name}. Disponible: ${formatQty(selectedInventory.stock_disponible)}${unit}, Solicitado: ${formatQty(quantityRequested)}${unit}. Sugiero aprobar el pedido en pausa.`
       )
     }
   }
@@ -73,7 +76,8 @@ export async function createPreparationItem(
       quantity_requested: quantityRequested,
       assigned_inventory_id: selectedInventory?.id || null,
       status: 'pendiente',
-      evo_item_number: evoItemNumber || null
+      evo_item_number: evoItemNumber || null,
+      evo_unit_weight: unitWeight || null
     })
     .select()
     .single()
@@ -153,7 +157,9 @@ export async function prepareItem(
     tipo: 'PREP' as const,
     nro_item: nroItem,
     id_articulo: item.product.code,
-    cantidad: quantityPrepared,
+    // A EVO siempre en las unidades del pedido: lo que va por peso se guarda en
+    // kilos y aquí vuelve a unidades físicas (EVO hace su propia conversión)
+    cantidad: physicalUnits(quantityPrepared, item.evo_unit_weight),
   }]
   
   // Obtener código del operario si se proporcionó
@@ -206,7 +212,9 @@ export async function prepareItem(
   await supabase.from('order_activity_log').insert({
     order_id: item.order_id,
     activity_type: 'item_prepared',
-    description: `${operatorName} preparó ${quantityPrepared} unidades de ${item.product.name}${offlineNote(occurredAt)}`,
+    description: `${operatorName} preparó ${item.evo_unit_weight
+      ? `${formatQty(physicalUnits(quantityPrepared, item.evo_unit_weight))} unidades (${formatQty(quantityPrepared)} kg)`
+      : `${formatQty(quantityPrepared)} unidades`} de ${item.product.name}${offlineNote(occurredAt)}`,
     metadata: {
       preparation_item_id: itemId,
       quantity: quantityPrepared,

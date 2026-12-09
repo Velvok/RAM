@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
 import { createWebhookVerifier } from '@/lib/webhook-security'
 import { recordMovements } from '@/lib/historial-movimientos'
+import { kilosForUnits, physicalUnits, round3 } from '@/lib/quantity'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -163,6 +164,7 @@ async function processPedidoEntregado(payload: PedidoEntregadoPayload, id_evento
         order_lines(
           id,
           quantity,
+          evo_unit_weight,
           product:products(evo_product_id, code, name)
         ),
         cut_orders!cut_orders_order_id_fkey(
@@ -257,7 +259,8 @@ async function processPedidoEntregado(payload: PedidoEntregadoPayload, id_evento
       if (!product || !product.evo_product_id) continue
 
       const accumulatedQty = accumulatedDeliveries.get(product.evo_product_id) || 0
-      const requestedQty = Number(line.quantity)
+      // EVO entrega en las unidades del pedido; lo que va por peso está guardado en kilos
+      const requestedQty = physicalUnits(line.quantity, line.evo_unit_weight)
 
       console.log(`📦 Product ${product.evo_product_id}: accumulated=${accumulatedQty}, requested=${requestedQty}`)
 
@@ -477,7 +480,7 @@ async function processPartialDelivery(
       // Buscar preparation_items con unidades preparadas
       const { data: prepItems } = await supabase
         .from('preparation_items')
-        .select('id, quantity_prepared, quantity_delivered, assigned_inventory_id, status')
+        .select('id, quantity_prepared, quantity_delivered, assigned_inventory_id, evo_unit_weight, status')
         .eq('order_id', order.id)
         .eq('product_id', product.id)
         .gt('quantity_prepared', 0)
@@ -487,6 +490,8 @@ async function processPartialDelivery(
 
       // Marcar como entregadas las unidades
       let remainingToDeliver = cantidadEntregada
+      let deliveredCutQuantity = 0
+      let deliveredPrepQuantity = 0
 
       // Primero procesar cut_orders
       if (cutOrders && cutOrders.length > 0) {
@@ -509,6 +514,7 @@ async function processPartialDelivery(
           } else {
             console.log(`   ✅ Cut order ${co.id}: delivered ${toDeliver} (${newDelivered}/${co.quantity_cut})`)
             remainingToDeliver -= toDeliver
+            deliveredCutQuantity += toDeliver
 
             // Consumir stock reservado
             if (co.assigned_inventory_id) {
@@ -533,11 +539,14 @@ async function processPartialDelivery(
         for (const pi of prepItems) {
           if (remainingToDeliver <= 0) break
 
-          const available = (pi.quantity_prepared || 0) - (pi.quantity_delivered || 0)
+          const available = round3(Number(pi.quantity_prepared || 0) - Number(pi.quantity_delivered || 0))
           if (available <= 0) continue
 
-          const toDeliver = Math.min(available, remainingToDeliver)
-          const newDelivered = (pi.quantity_delivered || 0) + toDeliver
+          // Lo que va por peso («Ud:») está en kilos: las unidades que entrega
+          // EVO se pasan a kilos en proporción (sin peso, es la misma cantidad)
+          const toDeliver = kilosForUnits(remainingToDeliver, pi.evo_unit_weight, available)
+          if (toDeliver <= 0) continue
+          const newDelivered = round3(Number(pi.quantity_delivered || 0) + toDeliver)
 
           const { error: updateError } = await supabase
             .from('preparation_items')
@@ -548,19 +557,33 @@ async function processPartialDelivery(
             errors.push(`Error updating preparation_item ${pi.id}: ${updateError.message}`)
           } else {
             console.log(`   ✅ Prep item ${pi.id}: delivered ${toDeliver} (${newDelivered}/${pi.quantity_prepared})`)
-            remainingToDeliver -= toDeliver
+            remainingToDeliver = round3(remainingToDeliver - physicalUnits(toDeliver, pi.evo_unit_weight))
+            deliveredPrepQuantity = round3(deliveredPrepQuantity + toDeliver)
 
             // Consumir stock reservado
             if (pi.assigned_inventory_id) {
-              for (let i = 0; i < toDeliver; i++) {
-                const { error: consumeError } = await supabase.rpc('consume_reserved_stock', {
-                  p_inventory_id: pi.assigned_inventory_id
+              if (Number.isInteger(toDeliver) && !pi.evo_unit_weight) {
+                for (let i = 0; i < toDeliver; i++) {
+                  const { error: consumeError } = await supabase.rpc('consume_reserved_stock', {
+                    p_inventory_id: pi.assigned_inventory_id
+                  })
+                  if (consumeError) {
+                    console.error(`   ❌ Error consuming stock: ${consumeError.message}`)
+                    errors.push(`Error consuming stock for preparation_item ${pi.id}: ${consumeError.message}`)
+                  } else {
+                    console.log(`   📦 Stock consumed for unit ${i + 1}/${toDeliver}`)
+                  }
+                }
+              } else {
+                // En kilos o con decimales no se puede ir de uno en uno: se libera la
+                // reserva exacta, como en la entrega completa (el total lo pone EVO)
+                const { error: unreserveError } = await supabase.rpc('unreserve_stock', {
+                  p_inventory_id: pi.assigned_inventory_id,
+                  p_quantity: toDeliver
                 })
-                if (consumeError) {
-                  console.error(`   ❌ Error consuming stock: ${consumeError.message}`)
-                  errors.push(`Error consuming stock for preparation_item ${pi.id}: ${consumeError.message}`)
-                } else {
-                  console.log(`   📦 Stock consumed for unit ${i + 1}/${toDeliver}`)
+                if (unreserveError) {
+                  console.error(`   ❌ Error releasing stock: ${unreserveError.message}`)
+                  errors.push(`Error releasing stock for preparation_item ${pi.id}: ${unreserveError.message}`)
                 }
               }
             }
@@ -568,8 +591,10 @@ async function processPartialDelivery(
         }
       }
 
-      if (cantidadEntregada - remainingToDeliver > 0) {
-        deliveredForHistory.push({ productId: product.id, units: cantidadEntregada - remainingToDeliver })
+      // Historial en la misma medida que el stock: lo preparado por peso, en kilos
+      const deliveredQuantity = round3(deliveredCutQuantity + deliveredPrepQuantity)
+      if (deliveredQuantity > 0) {
+        deliveredForHistory.push({ productId: product.id, units: deliveredQuantity })
       }
 
       // Advertir si no se pudo entregar todo
