@@ -131,6 +131,8 @@ export async function getStockOverview() {
       code: (one(i.product)?.code || '') as string,
       name: (one(i.product)?.name || '') as string,
       category: (one(i.product)?.category || null) as string | null,
+      // Unidad en la que EVO manda el stock de este artículo ('kg' o 'ud')
+      unit: (one(i.product)?.unit === 'kg' ? 'kg' : 'ud') as 'kg' | 'ud',
       total: Number(i.stock_total || 0),
       reserved: Number(i.stock_reservado || 0),
       available: Number(i.stock_disponible || 0),

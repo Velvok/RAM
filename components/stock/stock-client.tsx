@@ -13,9 +13,12 @@ import { cutPlan, formatMeters } from '@/lib/planta-tasks'
 import type { StockDemand } from '@/app/actions/inventory'
 
 type Item = {
-  id: string; productId: string; code: string; name: string; category: string | null
+  id: string; productId: string; code: string; name: string; category: string | null; unit: 'kg' | 'ud'
   total: number; reserved: number; available: number; updatedAt: string | null
 }
+// Unidad en la que EVO manda el stock del artículo, al lado de cada cantidad
+const unitSuffix = (unit: 'kg' | 'ud') => <span className="ml-1 text-xs font-medium text-muted-foreground">{unit}</span>
+
 type Row = Item & {
   family: string; demand: StockDemand[]; orders: number; missing: number; monthly: number
   state: 'faltan' | 'negativo' | 'bajo' | 'sin_stock' | 'ok'
@@ -137,8 +140,8 @@ export function StockClient({ inventory, demand, delivered90, generatedAt }: {
   const selected = rows.find(r => r.id === selectedId) || null
 
   function exportCsv() {
-    const head = ['codigo', 'producto', 'familia', 'total_evo', 'reservado', 'disponible', 'pedidos', 'faltan', 'consumo_mensual_90d']
-    const lines = filtered.map(r => [r.code, r.name, r.family, r.total, r.reserved, r.available, r.orders, r.missing, r.monthly.toFixed(1)]
+    const head = ['codigo', 'producto', 'familia', 'unidad', 'total_evo', 'reservado', 'disponible', 'pedidos', 'faltan', 'consumo_mensual_90d']
+    const lines = filtered.map(r => [r.code, r.name, r.family, r.unit, r.total, r.reserved, r.available, r.orders, r.missing, r.monthly.toFixed(1)]
       .map(v => `"${String(v).replace(/"/g, '""')}"`).join(';'))
     const blob = new Blob(['﻿' + [head.join(';'), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
@@ -160,9 +163,9 @@ export function StockClient({ inventory, demand, delivered90, generatedAt }: {
     >
       <td className={cn(td, 'font-semibold text-foreground')}>{r.code}</td>
       <td className={cn(td, 'max-w-[240px] truncate text-muted-foreground')} title={r.name}>{r.name}</td>
-      <td className={cn(td, 'text-right', r.total < 0 && 'text-destructive')}>{fmt(r.total)}</td>
-      <td className={cn(td, 'text-right')}>{fmt(r.reserved)}</td>
-      <td className={cn(td, 'text-right font-bold', r.available < 0 && 'text-destructive')}>{fmt(r.available)}</td>
+      <td className={cn(td, 'text-right', r.total < 0 && 'text-destructive')}>{fmt(r.total)}{unitSuffix(r.unit)}</td>
+      <td className={cn(td, 'text-right')}>{fmt(r.reserved)}{unitSuffix(r.unit)}</td>
+      <td className={cn(td, 'text-right font-bold', r.available < 0 && 'text-destructive')}>{fmt(r.available)}{unitSuffix(r.unit)}</td>
       <td className={cn(td, 'text-right')}>{r.orders ? <span className="font-semibold text-primary">{r.orders} {r.orders === 1 ? 'pedido' : 'pedidos'}</span> : <span className="text-muted-foreground">—</span>}</td>
       <td className={td}><span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', STATE[r.state].cls)}>{STATE[r.state].label(r)}</span></td>
     </tr>
@@ -315,9 +318,9 @@ function ProductSheet({ row, rows, onClose }: { row: Row; rows: Row[]; onClose: 
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2.5">
-        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Total según EVO</span><span className={cn('text-xl font-bold', row.total < 0 && 'text-destructive')}>{fmt(row.total)}</span></div>
-        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Reservado por pedidos</span><span className="text-xl font-bold">{fmt(row.reserved)}</span></div>
-        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Disponible</span><span className={cn('text-xl font-bold', row.available < 0 && 'text-destructive')}>{fmt(row.available)}</span></div>
+        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Total según EVO</span><span className={cn('text-xl font-bold', row.total < 0 && 'text-destructive')}>{fmt(row.total)}{unitSuffix(row.unit)}</span></div>
+        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Reservado por pedidos</span><span className="text-xl font-bold">{fmt(row.reserved)}{unitSuffix(row.unit)}</span></div>
+        <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Disponible</span><span className={cn('text-xl font-bold', row.available < 0 && 'text-destructive')}>{fmt(row.available)}{unitSuffix(row.unit)}</span></div>
         <div className={tile}><span className="text-[11px] font-semibold text-muted-foreground">Consumo · 90 días</span><span className="text-base font-bold leading-7">{row.monthly ? `${fmt(row.monthly)} / mes` : 'sin entregas'}</span></div>
       </div>
 
